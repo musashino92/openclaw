@@ -3258,7 +3258,7 @@ resolve_openclaw_version() {
     echo "$version"
 }
 
-is_gateway_daemon_loaded() {
+loaded_gateway_service_port() {
     local claw="$1"
     if [[ -z "$claw" ]]; then
         return 1
@@ -3275,20 +3275,18 @@ is_gateway_daemon_loaded() {
         status_runtime="$BUN_PATH"
     fi
     printf '%s' "$status_json" | "$status_runtime" -e '
-const fs = require("fs");
-const raw = fs.readFileSync(0, "utf8").trim();
-if (!raw) process.exit(1);
-try {
-  const data = JSON.parse(raw);
-  process.exit(data?.service?.loaded ? 0 : 1);
-} catch {
-  process.exit(1);
+const { service, gateway } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+if (!service?.loaded) process.exit(1);
+if (gateway?.portSource === "service args") console.log(gateway.port);
+' 2>/dev/null
 }
-' >/dev/null 2>&1
+
+is_gateway_daemon_loaded() {
+    loaded_gateway_service_port "$1" >/dev/null
 }
 
 refresh_gateway_service_if_loaded() {
-    local claw="${OPENCLAW_BIN:-}" refresh_output
+    local claw="${OPENCLAW_BIN:-}" refresh_output port
     if [[ -z "$claw" ]]; then
         claw="$(resolve_openclaw_bin || true)"
     fi
@@ -3296,12 +3294,12 @@ refresh_gateway_service_if_loaded() {
         return 0
     fi
 
-    if ! is_gateway_daemon_loaded "$claw"; then
+    if ! port="$(loaded_gateway_service_port "$claw")"; then
         return 0
     fi
 
     ui_info "Refreshing loaded gateway service"
-    if ! refresh_output="$({ set +x; "$claw" gateway install --force; } 2>&1 | sed -n -e 's/^Replacing unsupported Gateway service Node .*; refreshing the install\.$/node-runtime-replaced/p' -e 's/^Replacing missing Gateway service Node .*; refreshing the install\.$/node-runtime-replaced/p' -e 's/.*SERVICE_DEFINITION_SEALED:.*/ask the privileged deployment owner to manually repair it/p' -e 's/.*SERVICE_DEFINITION_UNKNOWN:.*/inspect service-definition access and manually repair it/p')"; then
+    if ! refresh_output="$({ set +x; "$claw" gateway install --force ${port:+--port "$port"}; } 2>&1 | sed -n -e 's/^Replacing unsupported Gateway service Node .*; refreshing the install\.$/node-runtime-replaced/p' -e 's/^Replacing missing Gateway service Node .*; refreshing the install\.$/node-runtime-replaced/p' -e 's/.*SERVICE_DEFINITION_SEALED:.*/ask the privileged deployment owner to manually repair it/p' -e 's/.*SERVICE_DEFINITION_UNKNOWN:.*/inspect service-definition access and manually repair it/p')"; then
         refresh_output="$(printf '%s\n' "$refresh_output" | sed '/^node-runtime-replaced$/d')"
         if [[ -n "$refresh_output" ]]; then
             ui_warn "Code installed; gateway service definition left unchanged; ${refresh_output}"
@@ -3790,8 +3788,8 @@ install_with_bun() {
     if [[ -n "$old_claw" && "$old_claw" != "$OPENCLAW_BIN" ]]; then
         ui_info "Bun bin directory now takes precedence over ${old_claw} in this session."
     fi
-    local gateway_loaded=false
-    if is_gateway_daemon_loaded "$OPENCLAW_BIN"; then gateway_loaded=true; fi
+    local gateway_loaded=false port
+    if port="$(loaded_gateway_service_port "$OPENCLAW_BIN")"; then gateway_loaded=true; fi
     # Service installation persists TMPDIR; never record installer scratch.
     if [[ -n "$caller_tmpdir_set" ]]; then
         TMPDIR="$caller_tmpdir"
@@ -3799,7 +3797,7 @@ install_with_bun() {
         unset TMPDIR
     fi
     if [[ "$gateway_loaded" == true ]]; then
-        run_quiet_step "Pinning existing Gateway to Bun" "$OPENCLAW_BIN" gateway install --runtime bun --runtime-path "$BUN_PATH" --force
+        run_quiet_step "Pinning existing Gateway to Bun" "$OPENCLAW_BIN" gateway install --runtime bun --runtime-path "$BUN_PATH" --force ${port:+--port "$port"}
     elif [[ "$NO_ONBOARD" != 1 ]] && ! has_openclaw_config; then
         if is_promptable; then
             "$OPENCLAW_BIN" onboard --install-daemon --daemon-runtime bun <"$(controlling_tty_path)"

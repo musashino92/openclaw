@@ -3101,7 +3101,7 @@ EOF
       OPENCLAW_BIN=${JSON.stringify(openclawBin)}
       ORIGINAL_PATH=${JSON.stringify(`${staleBin}:${currentBin}:/usr/bin:/bin`)}
       VERIFY_INSTALL=1
-      is_gateway_daemon_loaded() { return 0; }
+      loaded_gateway_service_port() { return 0; }
       run_quiet_step() {
         case "$1" in
           "Checking gateway service") return 1 ;;
@@ -3129,7 +3129,8 @@ EOF
         [
           "#!/bin/sh",
           'printf "%s\\n" "$*" >> "$COMMAND_LOG"',
-          'if [ "$*" = "gateway install --force" ]; then',
+          `if [ "$*" = "daemon status --json" ]; then echo '{"service":{"loaded":true},"gateway":{"port":28789,"portSource":"service args"}}'; fi`,
+          'if [ "$1 $2" = "gateway install" ]; then',
           '  printf "%s\\n" "incidental-output-canary"',
           '  if [ "$REPLACED" = unsupported ]; then printf "%s\\n" "Replacing unsupported Gateway service Node 22.23.1 (/old/node) with /new/node; refreshing the install."; fi',
           '  if [ "$REPLACED" = missing ]; then printf "%s\\n" "Replacing missing Gateway service Node (/old/node) with /new/node; refreshing the install."; fi',
@@ -3143,7 +3144,6 @@ EOF
         set -euo pipefail
         source "${SCRIPT_PATH}"
         OPENCLAW_BIN=${JSON.stringify(openclawBin)}
-        is_gateway_daemon_loaded() { return 0; }
         run_quiet_step() {
           local title="$1"
           shift
@@ -3162,7 +3162,8 @@ EOF
       expect(result.stdout + result.stderr).not.toContain("/old/node");
       expect(result.stdout + result.stderr).not.toContain("/new/node");
       expect(readFileSync(commandLog, "utf8").trim().split("\n")).toEqual([
-        "gateway install --force",
+        "daemon status --json",
+        "gateway install --force --port 28789",
         "gateway status --deep",
       ]);
     },
@@ -3197,7 +3198,7 @@ EOF
         "set -euo pipefail",
         `source ${JSON.stringify(SCRIPT_PATH)}`,
         `OPENCLAW_BIN=${JSON.stringify(openclaw)}`,
-        "is_gateway_daemon_loaded() { return 0; }",
+        "loaded_gateway_service_port() { return 0; }",
         "set -x",
         "refresh_gateway_service_if_loaded",
         "printf 'INSTALL_COMPLETE\\n'",
